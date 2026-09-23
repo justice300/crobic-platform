@@ -2553,7 +2553,7 @@ function StudentSupportCenter({ defaultCategory = "GENERAL_SUPPORT", defaultSubj
       return;
     }
     try {
-      setBackupLoading(true);
+      setLoading(true);
       const created = await api("/student/support/cases", { method: "POST", body: form });
       showToast("Your appeal/support case has been submitted.", "success");
       setForm((current) => ({ ...current, message: "" }));
@@ -2562,7 +2562,7 @@ function StudentSupportCenter({ defaultCategory = "GENERAL_SUPPORT", defaultSubj
     } catch (error) {
       showToast(error.message || "Could not submit support case", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -3283,7 +3283,7 @@ function CourseLiveManager({ course, onReload }) {
 
   async function startLive(e) {
     e.preventDefault();
-    setBackupLoading(true);
+    setLoading(true);
     try {
       const result = await api(`/courses/${course.id}/live/start`, { method: "POST", body: form });
       showToast("Live class started. Students have been notified.", "success");
@@ -3293,7 +3293,7 @@ function CourseLiveManager({ course, onReload }) {
     } catch (error) {
       showToast(error.message, "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -3538,7 +3538,7 @@ function SecureCourseVideoPlayer({ courseId, video, close }) {
   const saveTimer = useRef(null);
 
   useEffect(() => {
-    setBackupLoading(true);
+    setLoading(true);
     api(`/courses/${courseId}/videos/${video.id}/stream-url`)
       .then((result) => setPlayerData(result))
       .catch((error) => showToast(error.message, "error"))
@@ -4342,7 +4342,7 @@ function BackupAdmin() {
 
     try{
 
-      setBackupLoading(true);
+      setRestoreLoading(true);
 
       const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -4367,7 +4367,7 @@ function BackupAdmin() {
       setMessage(error.message);
     }
     finally{
-      setBackupLoading(false);
+      setRestoreLoading(false);
     }
   }
 
@@ -5030,14 +5030,14 @@ function SupportAdmin() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       const result = await api("/admin/support/cases");
       setCases(result);
       if (!activeId && result[0]?.id) setActiveId(result[0].id);
     } catch (error) {
       showToast(error.message || "Could not load support cases", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -5315,12 +5315,12 @@ function StudentsAdmin({ currentUser }) {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setStudents(await api("/admin/students"));
     } catch (error) {
       showToast(error.message || "Could not load students", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -6536,12 +6536,12 @@ function StudentAttendancePanel() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setRecords(await api("/student/attendance-history"));
     } catch (error) {
       showToast(error.message || "Could not load attendance history", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -6597,7 +6597,7 @@ function CourseDiscussionPanel({ courseId }) {
       return;
     }
     try {
-      setBackupLoading(true);
+      setLoading(true);
       await api(`/student/courses/${courseId}/discussions`, { method: "POST", body: form });
       setForm({ title: "", message: "" });
       await load();
@@ -6605,7 +6605,7 @@ function CourseDiscussionPanel({ courseId }) {
     } catch (error) {
       showToast(error.message || "Could not post discussion", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -6669,12 +6669,12 @@ function StudentResultsPanel() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setRows(await api("/student/results"));
     } catch (error) {
       showToast(error.message || "Could not load your results", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -6769,7 +6769,7 @@ function StudentCertificatesPanel() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       const [certificateRows, settingsResult] = await Promise.all([
         api("/student/certificates"),
         api("/certificates/settings").catch(() => DEFAULT_CERTIFICATE_SETTINGS)
@@ -6779,7 +6779,7 @@ function StudentCertificatesPanel() {
     } catch (error) {
       showToast(error.message || "Could not load certificates", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -6855,7 +6855,7 @@ function CertificatesAdmin() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       const [certificateRows, settingsResult] = await Promise.all([
         api("/admin/certificates"),
         api("/admin/settings").catch(() => DEFAULT_CERTIFICATE_SETTINGS)
@@ -6865,7 +6865,7 @@ function CertificatesAdmin() {
     } catch (error) {
       showToast(error.message || "Could not load certificate records", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -7119,13 +7119,13 @@ function LecturerGradebook({ courseId, course }) {
   async function load() {
     if (!courseId) return;
     try {
-      setBackupLoading(true);
+      setLoading(true);
       const result = await api(`/admin/gradebook?courseId=${encodeURIComponent(courseId)}`);
       setRows((result || []).sort((a, b) => Number(b.overallScore || 0) - Number(a.overallScore || 0)));
     } catch (error) {
       showToast(error.message || "Could not load course gradebook", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -7907,12 +7907,12 @@ function ActivityLogAdmin() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setLogs(await api("/admin/activity-logs"));
     } catch (error) {
       showToast(error.message || "Could not load activity log", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -7961,12 +7961,12 @@ function AttendanceRecordsAdmin() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setPayload(await api("/admin/attendance-records"));
     } catch (error) {
       showToast(error.message || "Could not load attendance records", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -8016,12 +8016,12 @@ function CourseDiscussionsAdmin() {
 
   async function load() {
     try {
-      setBackupLoading(true);
+      setLoading(true);
       setDiscussions(await api("/admin/course-discussions"));
     } catch (error) {
       showToast(error.message || "Could not load course discussions", "error");
     } finally {
-      setBackupLoading(false);
+      setLoading(false);
     }
   }
 
@@ -9185,6 +9185,11 @@ function Footer({ goTo, settings = {} }) {
 }
 
 createRoot(document.getElementById("root")).render(<App />);
+
+
+
+
+
 
 
 
