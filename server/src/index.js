@@ -24,7 +24,7 @@ import {
   refreshAccessToken,
   refreshTokenHash
 } from "./middleware.js";
-import { applySecurity, strictCorsOptions, loginLimiter, registerLimiter, otpLimiter, validators, validateRequest, productionErrorHandler, sanitizeRequestBody } from "./security.js";
+import { applySecurity, strictCorsOptions, loginLimiter, registerLimiter, otpLimiter, refreshLimiter, validators, validateRequest, productionErrorHandler, sanitizeRequestBody } from "./security.js";
 import multer from "multer";
 import { documentUpload, makeStorageName, uploadToBunny } from "./storage.js";
 import {
@@ -1588,7 +1588,7 @@ app.post("/api/auth/reset-password", otpLimiter, async (req, res) => {
   }
 });
 
-app.post("/api/auth/refresh", otpLimiter, refreshAccessToken);
+app.post("/api/auth/refresh", refreshLimiter, refreshAccessToken);
 
 app.post("/api/auth/logout", requireAuth, async (req, res) => {
   await prisma.user.update({ where: { id: req.user.id }, data: { refreshTokenHash: null } });

@@ -105,10 +105,6 @@ export async function requireAuth(req, res, next) {
     const user = await prisma.user.findUnique({ where: { id: payload.id } });
     if (!user) return res.status(401).json({ message: "User not found" });
 
-    if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
-      return res.status(423).json({ message: "Account temporarily locked. Please try again later." });
-    }
-
     req.user = user;
     next();
   } catch (error) {

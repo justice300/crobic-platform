@@ -66,6 +66,14 @@ export const otpLimiter = rateLimit({
   message: { message: "Too many OTP or password reset attempts. Please try again later." }
 });
 
+export const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many session refresh requests. Please try again later." }
+});
+
 export const apiSlowDown = slowDown({
   windowMs: 15 * 60 * 1000,
   delayAfter: 60,
