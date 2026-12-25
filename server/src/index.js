@@ -713,7 +713,7 @@ function studentCourseInclude(userId) {
     quizzes: {
       where: { published: true },
       include: {
-        questions: { orderBy: { questionOrder: "asc" } },
+        questions: { omit: { correctOption: true }, orderBy: { questionOrder: "asc" } },
         attempts: { where: { userId }, orderBy: { createdAt: "desc" } }
       },
       orderBy: { createdAt: "asc" }
@@ -1188,7 +1188,7 @@ async function getStudentLearningCourse(userId, courseId) {
       quizzes: {
         where: { published: true },
         include: {
-          questions: { orderBy: { questionOrder: "asc" } },
+          questions: { omit: { correctOption: true }, orderBy: { questionOrder: "asc" } },
           attempts: { where: { userId }, orderBy: { createdAt: "desc" } }
         },
         orderBy: { createdAt: "asc" }
