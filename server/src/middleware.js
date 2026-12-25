@@ -8,6 +8,10 @@ export const STAFF_ROLES = ["SUPER_ADMIN", "RECTOR", "ADMIN", "LECTURER"];
 const ACCESS_TOKEN_COOKIE = "crobic_access";
 const REFRESH_TOKEN_COOKIE = "crobic_refresh";
 
+if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process.env.JWT_SECRET === "change-this-secret-before-live")) {
+  throw new Error("JWT_SECRET must be set to a non-default value in production. Refusing to start.");
+}
+
 export function isAdminRole(role) {
   return ADMIN_ROLES.includes(role);
 }
@@ -105,10 +109,6 @@ export async function requireAuth(req, res, next) {
     const user = await prisma.user.findUnique({ where: { id: payload.id } });
     if (!user) return res.status(401).json({ message: "User not found" });
 
-    if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
-      return res.status(423).json({ message: "Account temporarily locked. Please try again later." });
-    }
-
     req.user = user;
     next();
   } catch (error) {
@@ -151,10 +151,37 @@ export async function refreshAccessToken(req, res) {
 }
 
 export function requireAdmin(req, res, next) {
+  if (!isAdminRole(req.user?.role)) {
+    return res.status(403).json({ message: "Admin access required" });
+  }
+  next();
+}
+
+export function requireStaff(req, res, next) {
   if (!isStaffRole(req.user?.role)) {
     return res.status(403).json({ message: "Staff access required" });
   }
   next();
+}
+
+// Admins bypass. Lecturers must be assigned to the course via CourseLecturerAccess.
+// resolveCourseId(req) may be async and returns the course id the request acts on.
+export function requireCourseAccess(resolveCourseId) {
+  return async (req, res, next) => {
+    try {
+      if (isAdminRole(req.user?.role)) return next();
+      if (req.user?.role !== "LECTURER") return res.status(403).json({ message: "Staff access required" });
+      const courseId = Number(await resolveCourseId(req));
+      if (!courseId) return res.status(404).json({ message: "Course not found." });
+      const access = await prisma.courseLecturerAccess.findUnique({
+        where: { courseId_lecturerId: { courseId, lecturerId: req.user.id } }
+      });
+      if (!access) return res.status(403).json({ message: "You do not have access to this course." });
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
 }
 
 export function requireSuperAdmin(req, res, next) {

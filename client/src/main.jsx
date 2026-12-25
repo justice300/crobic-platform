@@ -7962,7 +7962,7 @@ function AttendanceRecordsAdmin() {
   async function load() {
     try {
       setLoading(true);
-      setPayload(await api("/admin/attendance-records"));
+      setPayload(await api("/staff/attendance-records"));
     } catch (error) {
       showToast(error.message || "Could not load attendance records", "error");
     } finally {

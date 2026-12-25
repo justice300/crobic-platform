@@ -192,12 +192,14 @@ const defaultSettings = [
 ];
 
 export async function seedDatabase() {
-  const adminEmail = process.env.ADMIN_EMAIL || "admin@crobic.org";
-  const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
+  const adminEmail = process.env.ADMIN_EMAIL;
+  const adminPassword = process.env.ADMIN_PASSWORD;
   const adminName = process.env.ADMIN_NAME || "CIBI Admin";
 
-  const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail } });
-  if (!existingAdmin) {
+  const existingAdmin = adminEmail && adminPassword ? await prisma.user.findUnique({ where: { email: adminEmail } }) : null;
+  if (!adminEmail || !adminPassword) {
+    console.warn("ADMIN_EMAIL/ADMIN_PASSWORD not set; skipping default admin creation.");
+  } else if (!existingAdmin) {
     const password = await bcrypt.hash(adminPassword, 12);
     await prisma.user.create({
       data: {
