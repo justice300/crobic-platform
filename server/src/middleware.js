@@ -8,6 +8,10 @@ export const STAFF_ROLES = ["SUPER_ADMIN", "RECTOR", "ADMIN", "LECTURER"];
 const ACCESS_TOKEN_COOKIE = "crobic_access";
 const REFRESH_TOKEN_COOKIE = "crobic_refresh";
 
+if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process.env.JWT_SECRET === "change-this-secret-before-live")) {
+  throw new Error("JWT_SECRET must be set to a non-default value in production. Refusing to start.");
+}
+
 export function isAdminRole(role) {
   return ADMIN_ROLES.includes(role);
 }
