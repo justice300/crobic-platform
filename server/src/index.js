@@ -12,9 +12,12 @@ import {
   createToken,
   requireAuth,
   requireAdmin,
+  requireStaff,
+  requireCourseAccess,
   requireSuperAdmin,
   requireActiveStudent,
   isAdminRole,
+  isStaffRole,
   isSuperAdminRole,
   setAuthCookies,
   clearAuthCookies,
@@ -96,6 +99,16 @@ function publicUser(user) {
   };
 }
 
+
+// Shared serializer for User rows sent to any client. Never add password, refreshTokenHash
+// or passwordReset* fields here.
+const SAFE_USER_FIELDS = ["id", "name", "email", "username", "phone", "country", "role", "status", "createdAt", "updatedAt", "failedLoginAttempts", "lockedUntil"];
+const SAFE_USER_SELECT = Object.fromEntries(SAFE_USER_FIELDS.map((field) => [field, true]));
+
+function safeUser(user) {
+  if (!user) return null;
+  return Object.fromEntries(SAFE_USER_FIELDS.filter((field) => user[field] !== undefined).map((field) => [field, user[field]]));
+}
 
 function makeLecturerUsername(name = "") {
   return String(name || "")
@@ -374,14 +387,6 @@ async function canManageCourse(req, courseId) {
   return Boolean(access);
 }
 
-async function requireCourseAccess(req, res, courseId) {
-  const allowed = await canManageCourse(req, Number(courseId));
-  if (!allowed) {
-    res.status(403).json({ message: "You do not have access to this course." });
-    return false;
-  }
-  return true;
-}
 
 
 function isPowerAdmin(user) {
@@ -2811,7 +2816,7 @@ function sanitizeQuizPayload(body = {}) {
   };
 }
 
-app.get("/api/admin/assessments", requireAuth, requireAdmin, async (req, res) => {
+app.get("/api/admin/assessments", requireAuth, requireStaff, async (req, res) => {
   const courseWhere = courseAccessWhereForUser(req.user);
   const courses = await prisma.course.findMany({
     where: courseWhere,
@@ -2849,7 +2854,7 @@ app.get("/api/admin/assessments", requireAuth, requireAdmin, async (req, res) =>
   res.json({ courses, assignments, quizzes });
 });
 
-app.post("/api/admin/assignments", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/assignments", requireAuth, requireStaff, async (req, res) => {
   try {
     const payload = sanitizeAssignmentPayload(req.body);
     if (!payload.courseId || !payload.title || !payload.instructions) return res.status(400).json({ message: "Course, assignment title and instructions are required." });
@@ -2862,12 +2867,13 @@ app.post("/api/admin/assignments", requireAuth, requireAdmin, async (req, res) =
   }
 });
 
-app.patch("/api/admin/assignments/:id", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/assignments/:id", requireAuth, requireStaff, async (req, res) => {
   try {
     const payload = sanitizeAssignmentPayload(req.body);
     const existing = await prisma.assignment.findUnique({ where: { id: Number(req.params.id) } });
     if (!existing) return res.status(404).json({ message: "Assignment not found." });
     if (!(await canManageCourse(req, existing.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
+    if (!(await canManageCourse(req, payload.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
     const updated = await prisma.assignment.update({ where: { id: Number(req.params.id) }, data: payload });
     await logAdminActivity(req, { action: "UPDATED_ASSIGNMENT", entityType: "Assignment", entityId: updated.id, details: { title: updated.title, courseId: updated.courseId } });
     res.json(updated);
@@ -2876,7 +2882,7 @@ app.patch("/api/admin/assignments/:id", requireAuth, requireAdmin, async (req, r
   }
 });
 
-app.delete("/api/admin/assignments/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/assignments/:id", requireAuth, requireStaff, async (req, res) => {
   const existing = await prisma.assignment.findUnique({ where: { id: Number(req.params.id) } });
   if (!existing) return res.status(404).json({ message: "Assignment not found." });
   if (!(await canManageCourse(req, existing.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
@@ -2885,7 +2891,7 @@ app.delete("/api/admin/assignments/:id", requireAuth, requireAdmin, async (req, 
   res.json({ message: "Assignment deleted" });
 });
 
-app.patch("/api/admin/assignment-submissions/:id/grade", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/assignment-submissions/:id/grade", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.assignmentSubmission.findUnique({ where: { id: Number(req.params.id) }, select: { assignment: { select: { courseId: true } } } }))?.assignment?.courseId), async (req, res) => {
   try {
     const submission = await prisma.assignmentSubmission.findUnique({
       where: { id: Number(req.params.id) },
@@ -2925,7 +2931,7 @@ Feedback: ${updated.feedback}` : ""}`,
   }
 });
 
-app.post("/api/admin/quizzes", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/quizzes", requireAuth, requireStaff, requireCourseAccess((req) => req.body?.courseId), async (req, res) => {
   try {
     const payload = sanitizeQuizPayload(req.body);
     if (!payload.courseId || !payload.title) return res.status(400).json({ message: "Course and quiz title are required." });
@@ -2937,12 +2943,13 @@ app.post("/api/admin/quizzes", requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch("/api/admin/quizzes/:id", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/quizzes/:id", requireAuth, requireStaff, async (req, res) => {
   try {
     const payload = sanitizeQuizPayload(req.body);
     const existing = await prisma.quiz.findUnique({ where: { id: Number(req.params.id) } });
     if (!existing) return res.status(404).json({ message: "Quiz not found." });
     if (!(await canManageCourse(req, existing.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
+    if (!(await canManageCourse(req, payload.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
     const updated = await prisma.quiz.update({ where: { id: Number(req.params.id) }, data: payload });
     await logAdminActivity(req, { action: "UPDATED_QUIZ", entityType: "Quiz", entityId: updated.id, details: { title: updated.title, courseId: updated.courseId } });
     res.json(updated);
@@ -2951,7 +2958,7 @@ app.patch("/api/admin/quizzes/:id", requireAuth, requireAdmin, async (req, res) 
   }
 });
 
-app.delete("/api/admin/quizzes/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/quizzes/:id", requireAuth, requireStaff, async (req, res) => {
   const existing = await prisma.quiz.findUnique({ where: { id: Number(req.params.id) } });
   if (!existing) return res.status(404).json({ message: "Quiz not found." });
   if (!(await canManageCourse(req, existing.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
@@ -2960,7 +2967,7 @@ app.delete("/api/admin/quizzes/:id", requireAuth, requireAdmin, async (req, res)
   res.json({ message: "Quiz deleted" });
 });
 
-app.post("/api/admin/quizzes/:id/questions", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/quizzes/:id/questions", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.quiz.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     const quizId = Number(req.params.id);
     const payload = {
@@ -2983,7 +2990,7 @@ app.post("/api/admin/quizzes/:id/questions", requireAuth, requireAdmin, async (r
   }
 });
 
-app.delete("/api/admin/quiz-questions/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/quiz-questions/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.quizQuestion.findUnique({ where: { id: Number(req.params.id) }, select: { quiz: { select: { courseId: true } } } }))?.quiz?.courseId), async (req, res) => {
   await prisma.quizQuestion.delete({ where: { id: Number(req.params.id) } });
   res.json({ message: "Question deleted" });
 });
@@ -3162,6 +3169,38 @@ app.get("/api/admin/attendance-records", requireAuth, requireAdmin, async (req, 
   }
 });
 
+app.get("/api/staff/attendance-records", requireAuth, requireStaff, async (req, res) => {
+  try {
+    const records = await prisma.liveAttendance.findMany({
+      where: staffCanSeeAllCourses(req.user) ? {} : {
+        liveSession: {
+          OR: [
+            { startedById: req.user.id },
+            { course: courseAccessWhereForUser(req.user) },
+            { programme: { courses: { some: courseAccessWhereForUser(req.user) } } }
+          ]
+        }
+      },
+      include: {
+        liveSession: true,
+        user: { select: { id: true, name: true, email: true, phone: true, country: true, status: true } }
+      },
+      orderBy: { lastSeenAt: "desc" },
+      take: 500
+    });
+    const grouped = records.reduce((acc, record) => {
+      const key = record.liveSessionId;
+      if (!acc[key]) acc[key] = { liveSession: record.liveSession, count: 0, students: [] };
+      acc[key].count += 1;
+      acc[key].students.push({ id: record.id, student: record.user, joinedAt: record.joinedAt, lastSeenAt: record.lastSeenAt });
+      return acc;
+    }, {});
+    res.json({ records, grouped: Object.values(grouped) });
+  } catch (error) {
+    res.status(500).json({ message: "Could not load attendance records", error: error.message });
+  }
+});
+
 app.get("/api/student/attendance-history", requireAuth, requireActiveStudent, async (req, res) => {
   try {
     const records = await prisma.liveAttendance.findMany({
@@ -3256,10 +3295,10 @@ app.post("/api/student/course-discussions/:id/replies", requireAuth, requireActi
   }
 });
 
-app.get("/api/admin/course-discussions", requireAuth, requireAdmin, async (req, res) => {
+app.get("/api/admin/course-discussions", requireAuth, requireStaff, async (req, res) => {
   try {
     const discussions = await prisma.courseDiscussion.findMany({
-      where: { status: { not: "DELETED" } },
+      where: { status: { not: "DELETED" }, course: courseAccessWhereForUser(req.user) },
       include: {
         course: { select: { id: true, title: true, level: true } },
         author: { select: { id: true, name: true, email: true, role: true } },
@@ -3274,7 +3313,7 @@ app.get("/api/admin/course-discussions", requireAuth, requireAdmin, async (req, 
   }
 });
 
-app.post("/api/admin/course-discussions/:id/replies", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/course-discussions/:id/replies", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.courseDiscussion.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     const discussion = await prisma.courseDiscussion.findUnique({
       where: { id: Number(req.params.id) },
@@ -3308,7 +3347,7 @@ app.post("/api/admin/course-discussions/:id/replies", requireAuth, requireAdmin,
   }
 });
 
-app.patch("/api/admin/course-discussions/:id/status", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/course-discussions/:id/status", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.courseDiscussion.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     const status = String(req.body?.status || "OPEN").toUpperCase();
     if (!["OPEN", "ANSWERED", "CLOSED"].includes(status)) return res.status(400).json({ message: "Invalid discussion status." });
@@ -3320,7 +3359,7 @@ app.patch("/api/admin/course-discussions/:id/status", requireAuth, requireAdmin,
   }
 });
 
-app.delete("/api/admin/course-discussions/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/course-discussions/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.courseDiscussion.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     const updated = await prisma.courseDiscussion.update({ where: { id: Number(req.params.id) }, data: { status: "DELETED" } });
     await logAdminActivity(req, { action: "DELETED_COURSE_DISCUSSION", entityType: "CourseDiscussion", entityId: updated.id });
@@ -3380,7 +3419,7 @@ app.get("/api/admin/users-roles", requireAuth, requireAdmin, async (req, res) =>
       orderBy: { createdAt: "desc" }
     });
     const courses = await prisma.course.findMany({ orderBy: { title: "asc" } });
-    res.json({ users: users.map(publicUser), rawUsers: users, courses });
+    res.json({ users: users.map(publicUser), rawUsers: users.map((user) => ({ ...safeUser(user), lecturerCourseAccesses: user.lecturerCourseAccesses })), courses });
   } catch (error) {
     res.status(500).json({ message: "Could not load users and roles", error: error.message });
   }
@@ -3502,7 +3541,7 @@ app.patch("/api/admin/currency-settings", requireAuth, requireSuperAdmin, async 
   res.json(Object.fromEntries(rows.map((row) => [row.key, row.value])));
 });
 
-app.get("/api/admin/student-groups", requireAuth, requireAdmin, async (req, res) => {
+app.get("/api/admin/student-groups", requireAuth, requireStaff, async (req, res) => {
   try {
     const courseId = req.query.courseId ? Number(req.query.courseId) : null;
     const courseWhere = courseAccessWhereForUser(req.user);
@@ -3530,7 +3569,7 @@ app.get("/api/admin/student-groups", requireAuth, requireAdmin, async (req, res)
   }
 });
 
-app.post("/api/admin/student-groups/auto", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/student-groups/auto", requireAuth, requireStaff, async (req, res) => {
   try {
     const courseId = Number(req.body?.courseId);
     const groupSize = Math.max(1, Number(req.body?.groupSize || 10));
@@ -3570,7 +3609,7 @@ app.post("/api/admin/student-groups/auto", requireAuth, requireAdmin, async (req
   }
 });
 
-app.delete("/api/admin/student-groups/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/student-groups/:id", requireAuth, requireStaff, async (req, res) => {
   try {
     const group = await prisma.studentGroup.findUnique({ where: { id: Number(req.params.id) } });
     if (!group) return res.status(404).json({ message: "Group not found." });
@@ -3835,7 +3874,7 @@ Current Level/Stage: ${updated.currentLevelStage || "Not set"}`,
     }
 
     await logAdminActivity(req, { action: `ENROLLMENT_ACCESS_${action.toUpperCase().replace(/-/g, "_")}`, entityType: "Enrollment", entityId: enrollment.id, details: { student: enrollment.user?.email, programme: programmeDisplayTitle(updated), currentLevelStage: updated.currentLevelStage, accessStatus: updated.accessStatus } });
-    res.json({ message, enrollment: updated });
+    res.json({ message, enrollment: { ...updated, user: safeUser(updated.user) } });
   } catch (error) {
     res.status(500).json({ message: "Enrollment access update failed", error: error.message });
   }
@@ -3848,8 +3887,12 @@ function crudPayload(routeName, body = {}) {
 }
 
 function crudRoutes(modelName, routeName) {
-  app.get(`/api/admin/${routeName}`, requireAuth, requireAdmin, async (req, res) => {
-    const where = routeName === "courses" ? courseAccessWhereForUser(req.user) : {};
+  app.get(`/api/admin/${routeName}`, requireAuth, ["courses", "programmes"].includes(routeName) ? requireStaff : requireAdmin, async (req, res) => {
+    const where = routeName === "courses"
+      ? courseAccessWhereForUser(req.user)
+      : routeName === "programmes" && !staffCanSeeAllCourses(req.user)
+        ? { courses: { some: courseAccessWhereForUser(req.user) } }
+        : {};
     const include = routeName === "courses" ? { programme: true } : routeName === "programmes" ? { courses: { orderBy: { title: "asc" } } } : undefined;
     const data = await prisma[modelName].findMany({ where, include, orderBy: { createdAt: "desc" } });
     res.json(data);
@@ -3901,7 +3944,7 @@ crudRoutes("testimonial", "testimonials");
 crudRoutes("faq", "faqs");
 crudRoutes("liveSession", "live-sessions");
 
-app.get("/api/admin/course-builder", requireAuth, requireAdmin, async (req, res) => {
+app.get("/api/admin/course-builder", requireAuth, requireStaff, async (req, res) => {
   const courses = await prisma.course.findMany({
     where: courseAccessWhereForUser(req.user),
     include: {
@@ -3923,7 +3966,7 @@ app.get("/api/admin/course-builder", requireAuth, requireAdmin, async (req, res)
   res.json(courses);
 });
 
-app.post("/api/admin/modules", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/modules", requireAuth, requireStaff, async (req, res) => {
   try {
     if (!(await canManageCourse(req, Number(req.body.courseId)))) return res.status(403).json({ message: "You do not have access to this course." });
     const created = await prisma.courseModule.create({
@@ -3942,8 +3985,9 @@ app.post("/api/admin/modules", requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch("/api/admin/modules/:id", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/modules/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.courseModule.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
+    if (req.body.courseId && !(await canManageCourse(req, Number(req.body.courseId)))) return res.status(403).json({ message: "You do not have access to this course." });
     const updated = await prisma.courseModule.update({
       where: { id: Number(req.params.id) },
       data: {
@@ -3961,7 +4005,7 @@ app.patch("/api/admin/modules/:id", requireAuth, requireAdmin, async (req, res) 
   }
 });
 
-app.delete("/api/admin/modules/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/modules/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.courseModule.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     await prisma.courseModule.delete({ where: { id: Number(req.params.id) } });
     await logAdminActivity(req, { action: "DELETED_MODULE", entityType: "CourseModule", entityId: req.params.id });
@@ -3976,7 +4020,7 @@ app.get("/api/admin/lessons", requireAuth, requireAdmin, async (req, res) => {
   res.json(lessons);
 });
 
-app.post("/api/admin/lessons", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/lessons", requireAuth, requireStaff, async (req, res) => {
   try {
     const payload = sanitizeLessonPayload(req.body);
     if (!payload.courseId || !payload.title) return res.status(400).json({ message: "Course and lesson title are required." });
@@ -3989,9 +4033,10 @@ app.post("/api/admin/lessons", requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch("/api/admin/lessons/:id", requireAuth, requireAdmin, async (req, res) => {
+app.patch("/api/admin/lessons/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.lesson.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   try {
     const payload = sanitizeLessonPayload(req.body);
+    if (!(await canManageCourse(req, payload.courseId))) return res.status(403).json({ message: "You do not have access to this course." });
     const updated = await prisma.lesson.update({ where: { id: Number(req.params.id) }, data: payload });
     await logAdminActivity(req, { action: "UPDATED_LESSON", entityType: "Lesson", entityId: updated.id, details: { title: updated.title, courseId: updated.courseId } });
     res.json(updated);
@@ -4000,7 +4045,7 @@ app.patch("/api/admin/lessons/:id", requireAuth, requireAdmin, async (req, res) 
   }
 });
 
-app.delete("/api/admin/lessons/:id", requireAuth, requireAdmin, async (req, res) => {
+app.delete("/api/admin/lessons/:id", requireAuth, requireStaff, requireCourseAccess(async (req) => (await prisma.lesson.findUnique({ where: { id: Number(req.params.id) }, select: { courseId: true } }))?.courseId), async (req, res) => {
   await prisma.lesson.delete({ where: { id: Number(req.params.id) } });
   await logAdminActivity(req, { action: "DELETED_LESSON", entityType: "Lesson", entityId: req.params.id });
   res.json({ message: "Deleted" });
@@ -4070,14 +4115,14 @@ app.get("/api/admin/student-progress-ranking/:id", requireAuth, requireAdmin, as
   const data = await prisma.enrollment.findMany({where:{userId:Number(req.params.id)},include:{user:true,programme:{include:{courses:{include:adminCourseInclude()}}},course:{include:adminCourseInclude()}}});
   res.json(expandProgrammeCourseEnrollments(data).map(e=>{const s=calculateCourseCompletionForUser(e.course,e.userId);return {course:e.course.title,percent:s.percent,lessons:[s.completedRequired,s.totalRequired],assignments:[s.completedAssignments,s.totalAssignments],quizzes:[s.completedQuizzes,s.totalQuizzes]}}));
 });
-app.get("/api/admin/student-grade-ranking", requireAuth, async (req,res)=>{
-  const enrollments = await prisma.enrollment.findMany({where:{admissionStatus:{in:["APPROVED","GRADUATED"]}},include:{user:true,programme:{include:{courses:{include:adminCourseInclude()}}},course:{include:adminCourseInclude()}}});
+app.get("/api/admin/student-grade-ranking", requireAuth, requireAdmin, async (req,res)=>{
+  const enrollments = await prisma.enrollment.findMany({where:{admissionStatus:{in:["APPROVED","GRADUATED"]}},include:{user:{ select: SAFE_USER_SELECT },programme:{include:{courses:{include:adminCourseInclude()}}},course:{include:adminCourseInclude()}}});
   const map={};
   for(const e of expandProgrammeCourseEnrollments(enrollments)){const r=buildGradebookRow(e);if(!map[e.userId])map[e.userId]={student:e.user,score:0,count:0,courses:[]};map[e.userId].score+=r.overallScore||0;map[e.userId].count++;map[e.userId].courses.push(r);}
   res.json(Object.values(map).map(s=>({...s,averageScore:Math.round(s.score/s.count)})).sort((a,b)=>b.averageScore-a.averageScore).map((s,i)=>({...s,rank:i+1})));
 });
-app.get("/api/admin/student-grade-ranking/:id", requireAuth, async(req,res)=>{
- const rows=await prisma.enrollment.findMany({where:{userId:Number(req.params.id)},include:{user:true,programme:{include:{courses:{include:adminCourseInclude()}}},course:{include:adminCourseInclude()}}});
+app.get("/api/admin/student-grade-ranking/:id", requireAuth, requireAdmin, async(req,res)=>{
+ const rows=await prisma.enrollment.findMany({where:{userId:Number(req.params.id)},include:{user:{ select: SAFE_USER_SELECT },programme:{include:{courses:{include:adminCourseInclude()}}},course:{include:adminCourseInclude()}}});
  res.json(expandProgrammeCourseEnrollments(rows).map(buildGradebookRow));
 });
 

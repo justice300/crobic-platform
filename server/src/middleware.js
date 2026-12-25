@@ -151,10 +151,37 @@ export async function refreshAccessToken(req, res) {
 }
 
 export function requireAdmin(req, res, next) {
+  if (!isAdminRole(req.user?.role)) {
+    return res.status(403).json({ message: "Admin access required" });
+  }
+  next();
+}
+
+export function requireStaff(req, res, next) {
   if (!isStaffRole(req.user?.role)) {
     return res.status(403).json({ message: "Staff access required" });
   }
   next();
+}
+
+// Admins bypass. Lecturers must be assigned to the course via CourseLecturerAccess.
+// resolveCourseId(req) may be async and returns the course id the request acts on.
+export function requireCourseAccess(resolveCourseId) {
+  return async (req, res, next) => {
+    try {
+      if (isAdminRole(req.user?.role)) return next();
+      if (req.user?.role !== "LECTURER") return res.status(403).json({ message: "Staff access required" });
+      const courseId = Number(await resolveCourseId(req));
+      if (!courseId) return res.status(404).json({ message: "Course not found." });
+      const access = await prisma.courseLecturerAccess.findUnique({
+        where: { courseId_lecturerId: { courseId, lecturerId: req.user.id } }
+      });
+      if (!access) return res.status(403).json({ message: "You do not have access to this course." });
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
 }
 
 export function requireSuperAdmin(req, res, next) {
