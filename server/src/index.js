@@ -1648,6 +1648,23 @@ app.post("/api/admin/email/test", requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
+// Settings returned to anonymous visitors. Allowlist only: page copy shown on the public site
+// (by prefix) plus the payment/contact keys the public pages render. Any key containing
+// password/secret/token/key is dropped even if it matches.
+const PUBLIC_SETTING_PREFIXES = ["home_", "about_", "admission_", "programs_", "program_card_", "books_", "gallery_", "contact_", "footer_", "currency_converter_", "global_registration_"];
+const PUBLIC_SETTING_KEYS = ["bank_name", "account_name", "account_number", "usd_account_number", "ngn_account_number", "base_currency", "currency_rates", "currency_converter_note", "office_hours", "brochure_pdf_url", "brochure_original_name", "brochure_uploaded_at"];
+// Extra keys only an approved student may see.
+const STUDENT_SETTING_KEYS = ["student_whatsapp_group_link"];
+
+function filterSettings(rows = [], extraKeys = []) {
+  return Object.fromEntries(rows
+    .filter(({ key }) => !/password|secret|token|key/i.test(key))
+    .filter(({ key }) => PUBLIC_SETTING_KEYS.includes(key) || extraKeys.includes(key) || PUBLIC_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix)))
+    .map((row) => [row.key, row.value]));
+}
+
+const PUBLIC_LESSON_OMIT = { videoUrl: true, notesUrl: true, subtitleUrl: true };
+
 app.get("/api/public/bootstrap", async (req, res) => {
   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   const [slides, books, programmes, courses, announcements, liveSession, settingsRows, testimonials, faqs, gallery] = await Promise.all([
@@ -1658,8 +1675,8 @@ app.get("/api/public/bootstrap", async (req, res) => {
       where: { published: true },
       include: {
         programme: true,
-        modules: { where: { published: true }, include: { lessons: { where: { published: true }, orderBy: { lessonOrder: "asc" } } }, orderBy: { moduleOrder: "asc" } },
-        lessons: { where: { published: true }, orderBy: { lessonOrder: "asc" } }
+        modules: { where: { published: true }, include: { lessons: { where: { published: true }, omit: PUBLIC_LESSON_OMIT, orderBy: { lessonOrder: "asc" } } }, orderBy: { moduleOrder: "asc" } },
+        lessons: { where: { published: true }, omit: PUBLIC_LESSON_OMIT, orderBy: { lessonOrder: "asc" } }
       },
       orderBy: { createdAt: "desc" }
     }),
@@ -1671,7 +1688,7 @@ app.get("/api/public/bootstrap", async (req, res) => {
     prisma.gallery.findMany({ where: { published: true }, orderBy: { createdAt: "desc" } })
   ]);
 
-  const settings = Object.fromEntries(settingsRows.map((row) => [row.key, row.value]));
+  const settings = filterSettings(settingsRows);
   res.json({ slides, books, programmes, courses, announcements, liveSession, settings, testimonials, faqs, gallery });
 });
 
@@ -1724,7 +1741,7 @@ app.get("/api/student/dashboard", requireAuth, requireActiveStudent, async (req,
     }
   }
 
-  const settings = Object.fromEntries(settingsRows.map((row) => [row.key, row.value]));
+  const settings = filterSettings(settingsRows, STUDENT_SETTING_KEYS);
   res.json({ enrollments: expandedEnrollments, announcements, liveSession, settings });
 });
 
