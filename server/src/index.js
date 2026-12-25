@@ -28,7 +28,7 @@ import { applySecurity, strictCorsOptions, loginLimiter, registerLimiter, otpLim
 import multer from "multer";
 import { documentUpload, makeStorageName, uploadToBunny } from "./storage.js";
 import {
-  sendTransactionalEmail as sendIntegrationTransactionalEmail,
+  sendTransactionalEmail,
   sendOneSignalNotification,
   goLiveEmailHtml,
   classEndedEmailHtml,
@@ -1904,7 +1904,7 @@ async function findAllowedLiveSessionForStudent({ userId, activeOnly = true } = 
 }
 
 async function staffCanSeeLiveSession(user, session) {
-  if (!user || !session || !isAdminRole(user.role)) return false;
+  if (!user || !session || !isStaffRole(user.role)) return false;
   if (session.startedById && Number(session.startedById) === Number(user.id)) return true;
   if (session.programmeId) {
     if (staffCanSeeAllCourses(user)) return true;
@@ -1912,6 +1912,23 @@ async function staffCanSeeLiveSession(user, session) {
   }
   if (!session.courseId) return true;
   return canManageCourse({ user }, session.courseId);
+}
+
+async function staffCanManageLiveSession(user, session) {
+  if (!user || !session || !isStaffRole(user.role)) return false;
+  if (staffCanSeeAllCourses(user)) return true;
+  if (session.startedById && Number(session.startedById) === Number(user.id)) return true;
+  if (session.courseId) return canManageCourse({ user }, session.courseId);
+  if (session.programmeId) return lecturerCanManageProgramme(user.id, session.programmeId);
+  return false;
+}
+
+async function notifyWithoutFailing(label, work) {
+  try {
+    await work();
+  } catch (error) {
+    console.error(`${label} notification failed:`, error.message);
+  }
 }
 
 async function findAllowedLiveSessionForStaff({ user, activeOnly = true } = {}) {
@@ -4623,32 +4640,34 @@ app.post("/api/courses/:courseId/live/start", requireAuth, validators.courseId, 
     }
   });
 
-  const students = await enrolledStudentsForCourse(courseId);
-  const notificationUrl = `${clientCourseUrl(courseId)}`;
-  await createCourseNotifications({
-    courseId,
-    users: students,
-    title: `${live.course?.title || "Course"} is live now`,
-    message: `${title} has started. Join now.`,
-    url: notificationUrl,
-    type: "LIVE_CLASS"
+  await notifyWithoutFailing("Course go-live", async () => {
+    const students = await enrolledStudentsForCourse(courseId);
+    const notificationUrl = `${clientCourseUrl(courseId)}`;
+    await createCourseNotifications({
+      courseId,
+      users: students,
+      title: `${live.course?.title || "Course"} is live now`,
+      message: `${title} has started. Join now.`,
+      url: notificationUrl,
+      type: "LIVE_CLASS"
+    });
+
+    sendTransactionalEmail({
+      to: students.map((student) => student.email).filter(Boolean),
+      subject: `${live.course?.title || "CIBI"} is live now`,
+      title: "Your CIBI Class Is Live",
+      html: goLiveEmailHtml({ course: live.course, lecturer: live.startedBy, title, description, liveUrl: notificationUrl, startedAt: live.createdAt }),
+      buttonText: "JOIN NOW",
+      buttonUrl: notificationUrl
+    }).catch((error) => console.error("Go Live email failed:", error.message));
+
+    sendOneSignalNotification({
+      userIds: students.map((student) => student.id),
+      title: `${live.course?.title || "CIBI"} is live now`,
+      message: `${title} has started. Join now.`,
+      url: notificationUrl
+    }).catch((error) => console.error("OneSignal live notification failed:", error.message));
   });
-
-  sendTransactionalEmail({
-    to: students.map((student) => student.email).filter(Boolean),
-    subject: `${live.course?.title || "CIBI"} is live now`,
-    title: "Your CIBI Class Is Live",
-    html: goLiveEmailHtml({ course: live.course, lecturer: live.startedBy, title, description, liveUrl: notificationUrl, startedAt: live.createdAt }),
-    buttonText: "JOIN NOW",
-    buttonUrl: notificationUrl
-  }).catch((error) => console.error("Go Live email failed:", error.message));
-
-  sendOneSignalNotification({
-    userIds: students.map((student) => student.id),
-    title: `${live.course?.title || "CIBI"} is live now`,
-    message: `${title} has started. Join now.`,
-    url: notificationUrl
-  }).catch((error) => console.error("OneSignal live notification failed:", error.message));
 
   res.status(201).json({ message: "Live class started and students notified.", liveSessionId: live.id, live });
 });
@@ -4667,13 +4686,15 @@ app.patch("/api/courses/:courseId/live/:sessionId/end", requireAuth, validators.
     include: { course: { select: { id: true, title: true } } }
   });
 
-  const students = await enrolledStudentsForCourse(courseId);
-  sendTransactionalEmail({
-    to: students.map((student) => student.email).filter(Boolean),
-    subject: "CIBI live class ended",
-    title: "Live Class Ended",
-    html: classEndedEmailHtml({ title: updated.title })
-  }).catch((error) => console.error("Class ended email failed:", error.message));
+  await notifyWithoutFailing("Class ended", async () => {
+    const students = await enrolledStudentsForCourse(courseId);
+    sendTransactionalEmail({
+      to: students.map((student) => student.email).filter(Boolean),
+      subject: "CIBI live class ended",
+      title: "Live Class Ended",
+      html: classEndedEmailHtml({ title: updated.title })
+    }).catch((error) => console.error("Class ended email failed:", error.message));
+  });
 
   res.json({ message: "Live class ended.", live: updated });
 });
@@ -4722,15 +4743,17 @@ app.patch("/api/courses/:courseId/live/:sessionId/recording", requireAuth, valid
     include: { course: { select: { id: true, title: true } } }
   });
 
-  const students = await enrolledStudentsForCourse(courseId);
-  sendTransactionalEmail({
-    to: students.map((student) => student.email).filter(Boolean),
-    subject: `Recording available: ${live.title}`,
-    title: "Recording Is Available",
-    html: recordingAvailableEmailHtml({ title: live.title }),
-    buttonText: "WATCH RECORDING",
-    buttonUrl: recordingUrl
-  }).catch((error) => console.error("Recording email failed:", error.message));
+  await notifyWithoutFailing("Recording available", async () => {
+    const students = await enrolledStudentsForCourse(courseId);
+    sendTransactionalEmail({
+      to: students.map((student) => student.email).filter(Boolean),
+      subject: `Recording available: ${live.title}`,
+      title: "Recording Is Available",
+      html: recordingAvailableEmailHtml({ title: live.title }),
+      buttonText: "WATCH RECORDING",
+      buttonUrl: recordingUrl
+    }).catch((error) => console.error("Recording email failed:", error.message));
+  });
 
   res.json({ message: "Recording saved and students notified.", live });
 });
@@ -4767,14 +4790,17 @@ app.delete("/api/courses/:courseId/daily/room/:roomName", requireAuth, validator
 });
 
 
-app.get("/api/admin/live/classroom", requireAuth, async (req, res) => {
+app.get("/api/admin/live/classroom", requireAuth, requireStaff, async (req, res) => {
   let liveSession = await findAllowedLiveSessionForStaff({ user: req.user, activeOnly: true });
   if (!liveSession) liveSession = await findAllowedLiveSessionForStaff({ user: req.user, activeOnly: false });
   res.json(await buildLiveClassroomPayload(liveSession));
 });
 
-app.patch("/api/admin/live/questions/:id", requireAuth, async (req, res) => {
+app.patch("/api/admin/live/questions/:id", requireAuth, requireStaff, async (req, res) => {
   try {
+    const question = await prisma.liveQuestion.findUnique({ where: { id: Number(req.params.id) }, include: { liveSession: true } });
+    if (!question) return res.status(404).json({ message: "Question not found" });
+    if (!(await staffCanManageLiveSession(req.user, question.liveSession))) return res.status(403).json({ message: "You do not have access to this live class." });
     const { answer, status } = req.body;
     const updated = await prisma.liveQuestion.update({
       where: { id: Number(req.params.id) },
@@ -4790,7 +4816,7 @@ app.patch("/api/admin/live/questions/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/live/chat", requireAuth, async (req, res) => {
+app.post("/api/admin/live/chat", requireAuth, requireStaff, async (req, res) => {
   try {
     const liveSession = await findAllowedLiveSessionForStaff({ user: req.user, activeOnly: true });
     if (!liveSession) return res.status(404).json({ message: "No active live class currently." });
@@ -4820,8 +4846,11 @@ app.post("/api/admin/live/chat", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/admin/live/chat/:id", requireAuth, async (req, res) => {
+app.delete("/api/admin/live/chat/:id", requireAuth, requireStaff, async (req, res) => {
   try {
+    const chat = await prisma.liveChatMessage.findUnique({ where: { id: Number(req.params.id) }, include: { liveSession: true } });
+    if (!chat) return res.status(404).json({ message: "Chat message not found" });
+    if (!(await staffCanManageLiveSession(req.user, chat.liveSession))) return res.status(403).json({ message: "You do not have access to this live class." });
     await prisma.liveChatMessage.delete({ where: { id: Number(req.params.id) } });
     res.json({ message: "Chat message deleted" });
   } catch (error) {
@@ -4829,7 +4858,7 @@ app.delete("/api/admin/live/chat/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/live/start", requireAuth, async (req, res) => {
+app.post("/api/admin/live/start", requireAuth, requireStaff, async (req, res) => {
   try {
     const { title, description, liveUrl, scheduledAt, courseId, programmeId, replayUrl, subtitleUrl, subtitleLanguage, chatEnabled, voiceEnabled } = req.body;
     const finalCourseId = courseId ? Number(courseId) : null;
@@ -4855,7 +4884,7 @@ app.post("/api/admin/live/start", requireAuth, async (req, res) => {
       return res.status(403).json({ message: "Only Super Admin, Rector, or Admin can start a general live class." });
     }
 
-    await prisma.liveSession.updateMany({ data: { active: false, status: "ended", endedAt: new Date() } });
+    await prisma.liveSession.updateMany({ where: { active: true, startedById: req.user.id }, data: { active: false, status: "ended", endedAt: new Date() } });
 
     const live = await prisma.liveSession.create({
       data: {
@@ -4883,69 +4912,71 @@ app.post("/api/admin/live/start", requireAuth, async (req, res) => {
 
     await logAdminActivity(req, { action: "STARTED_LIVE_CLASS", entityType: "LiveSession", entityId: live.id, details: { title: live.title, courseId: live.courseId, scope: finalCourseId ? "COURSE" : "GENERAL" } });
 
-    const students = finalProgrammeId
-      ? await enrolledStudentsForProgramme(finalProgrammeId)
-      : await enrolledStudentsForCourse(finalCourseId);
-    const studentUrl = finalCourseId ? clientCourseUrl(finalCourseId) : studentLiveUrl();
-    const liveTitle = finalCourseId
-      ? `${live.course?.title || "Your CIBI class"} is live now`
-      : finalProgrammeId
-        ? `${live.programme?.title || "Your CIBI programme"} live class is now on`
-        : "CIBI general live class is live now";
-    const liveMessage = `${safeTitle} has started. Join now.`;
+    await notifyWithoutFailing("Admin go-live", async () => {
+      const students = finalProgrammeId
+        ? await enrolledStudentsForProgramme(finalProgrammeId)
+        : await enrolledStudentsForCourse(finalCourseId);
+      const studentUrl = finalCourseId ? clientCourseUrl(finalCourseId) : studentLiveUrl();
+      const liveTitle = finalCourseId
+        ? `${live.course?.title || "Your CIBI class"} is live now`
+        : finalProgrammeId
+          ? `${live.programme?.title || "Your CIBI programme"} live class is now on`
+          : "CIBI general live class is live now";
+      const liveMessage = `${safeTitle} has started. Join now.`;
 
-    await createCourseNotifications({
-      courseId: finalCourseId,
-      users: students,
-      title: liveTitle,
-      message: liveMessage,
-      url: studentUrl,
-      type: "LIVE_CLASS"
-    });
-
-    sendTransactionalEmail({
-      to: students.map((student) => student.email).filter(Boolean),
-      subject: liveTitle,
-      title: "Your CIBI Class Is Live",
-      html: goLiveEmailHtml({ course: live.course, lecturer: live.startedBy, title: safeTitle, description: safeDescription, liveUrl: studentUrl, startedAt: live.createdAt }),
-      buttonText: "JOIN NOW",
-      buttonUrl: studentUrl
-    }).catch((error) => console.error("Admin live student email failed:", error.message));
-
-    sendOneSignalNotification({
-      userIds: students.map((student) => student.id),
-      title: liveTitle,
-      message: liveMessage,
-      url: studentUrl
-    }).catch((error) => console.error("Admin live student push failed:", error.message));
-
-    if (!finalCourseId) {
-      const staff = uniqueUsersById(await staffRecipientsForGeneralLive());
       await createCourseNotifications({
-        courseId: null,
-        users: staff,
-        title: "CIBI general live class is live now",
+        courseId: finalCourseId,
+        users: students,
+        title: liveTitle,
         message: liveMessage,
-        url: adminLiveUrl(),
+        url: studentUrl,
         type: "LIVE_CLASS"
       });
 
       sendTransactionalEmail({
-        to: staff.map((user) => user.email).filter(Boolean),
-        subject: "CIBI general live class is live now",
-        title: "CIBI General Live Class",
-        html: goLiveEmailHtml({ course: null, lecturer: live.startedBy, title: safeTitle, description: safeDescription, liveUrl: adminLiveUrl(), startedAt: live.createdAt }),
-        buttonText: "OPEN LIVE CLASS",
-        buttonUrl: adminLiveUrl()
-      }).catch((error) => console.error("Admin live staff email failed:", error.message));
+        to: students.map((student) => student.email).filter(Boolean),
+        subject: liveTitle,
+        title: "Your CIBI Class Is Live",
+        html: goLiveEmailHtml({ course: live.course, lecturer: live.startedBy, title: safeTitle, description: safeDescription, liveUrl: studentUrl, startedAt: live.createdAt }),
+        buttonText: "JOIN NOW",
+        buttonUrl: studentUrl
+      }).catch((error) => console.error("Admin live student email failed:", error.message));
 
       sendOneSignalNotification({
-        userIds: staff.map((user) => user.id),
-        title: "CIBI general live class is live now",
+        userIds: students.map((student) => student.id),
+        title: liveTitle,
         message: liveMessage,
-        url: adminLiveUrl()
-      }).catch((error) => console.error("Admin live staff push failed:", error.message));
-    }
+        url: studentUrl
+      }).catch((error) => console.error("Admin live student push failed:", error.message));
+
+      if (!finalCourseId) {
+        const staff = uniqueUsersById(await staffRecipientsForGeneralLive());
+        await createCourseNotifications({
+          courseId: null,
+          users: staff,
+          title: "CIBI general live class is live now",
+          message: liveMessage,
+          url: adminLiveUrl(),
+          type: "LIVE_CLASS"
+        });
+
+        sendTransactionalEmail({
+          to: staff.map((user) => user.email).filter(Boolean),
+          subject: "CIBI general live class is live now",
+          title: "CIBI General Live Class",
+          html: goLiveEmailHtml({ course: null, lecturer: live.startedBy, title: safeTitle, description: safeDescription, liveUrl: adminLiveUrl(), startedAt: live.createdAt }),
+          buttonText: "OPEN LIVE CLASS",
+          buttonUrl: adminLiveUrl()
+        }).catch((error) => console.error("Admin live staff email failed:", error.message));
+
+        sendOneSignalNotification({
+          userIds: staff.map((user) => user.id),
+          title: "CIBI general live class is live now",
+          message: liveMessage,
+          url: adminLiveUrl()
+        }).catch((error) => console.error("Admin live staff push failed:", error.message));
+      }
+    });
 
     res.status(201).json({
       message: finalCourseId
@@ -4960,8 +4991,13 @@ app.post("/api/admin/live/start", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/live/stop", requireAuth, async (req, res) => {
-  await prisma.liveSession.updateMany({ where: { active: true }, data: { active: false, status: "ended", endedAt: new Date() } });
+app.post("/api/admin/live/stop", requireAuth, requireStaff, async (req, res) => {
+  const sessionId = req.body?.sessionId ? Number(req.body.sessionId) : null;
+  const where = { active: true };
+  if (sessionId) where.id = sessionId;
+  if (!staffCanSeeAllCourses(req.user)) where.startedById = req.user.id;
+  const result = await prisma.liveSession.updateMany({ where, data: { active: false, status: "ended", endedAt: new Date() } });
+  if (!result.count && !staffCanSeeAllCourses(req.user)) return res.status(403).json({ message: "You can only stop a live class you started." });
   res.json({ message: "Live session stopped" });
 });
 

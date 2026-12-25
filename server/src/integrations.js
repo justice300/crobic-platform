@@ -43,14 +43,23 @@ export async function sendTransactionalEmail({ to, subject, html, text, buttonTe
 
   const from = process.env.RESEND_FROM_EMAIL || "CIBI <no-reply@crobic.org>";
   const bodyHtml = html || `<p>${String(text || "").replace(/\n/g, "<br />")}</p>`;
-  return resend.emails.send({
+  const message = (recipient) => ({
     from,
-    to: recipients,
+    to: [recipient],
     replyTo: process.env.RESEND_REPLY_TO || process.env.RESEND_FROM_EMAIL,
     subject,
     html: brandEmailShell({ title: title || subject, bodyHtml, buttonText, buttonUrl }),
     text: text || subject
   });
+  if (recipients.length === 1) return resend.emails.send(message(recipients[0]));
+
+  // One email per recipient so students never see each other's addresses; Resend batches hold at most 100.
+  const results = [];
+  for (let i = 0; i < recipients.length; i += 100) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 600));
+    results.push(await resend.batch.send(recipients.slice(i, i + 100).map(message)));
+  }
+  return results;
 }
 
 export function goLiveEmailHtml({ course, lecturer, title, description, liveUrl, startedAt }) {
